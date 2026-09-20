@@ -148,6 +148,29 @@ const patchWWebLibrary = async (client) => {
     }
   })
 
+  // Current WhatsApp Web builds serialize a message id as
+  // { fromMe, remote, id, $1 } - the serialized form lives in the minified "$1"
+  // field and there is no "_serialized" anymore. whatsapp-web.js reads
+  // this.id._serialized in downloadMedia/reply/react/delete/edit/forward, so all
+  // of those failed with an opaque "r" error (the page received undefined as the
+  // message id). Restore the field on every message model.
+  await client.pupPage.evaluate(() => {
+    if (!window.WWebJS || window.WWebJS.__getMessageModelPatched) return
+    const originalGetMessageModel = window.WWebJS.getMessageModel
+    window.WWebJS.getMessageModel = (message) => {
+      const model = originalGetMessageModel(message)
+      if (model && model.id && model.id._serialized === undefined) {
+        const raw = model.id
+        const serialized = raw.$1 || `${raw.fromMe === true ? 'true' : 'false'}_${raw.remote}_${raw.id}`
+        if (serialized) {
+          model.id = Object.assign({}, raw, { _serialized: serialized })
+        }
+      }
+      return model
+    }
+    window.WWebJS.__getMessageModelPatched = true
+  })
+
   // Some chats (notably @lid ones) make the library's getChatModel fail deep in
   // WhatsApp Web's IndexedDB layer ("IDBObjectStore.get: No key or key range
   // specified"). Wrap it so one bad chat degrades to a minimal model instead of

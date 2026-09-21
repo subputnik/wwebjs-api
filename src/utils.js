@@ -171,6 +171,27 @@ const patchWWebLibrary = async (client) => {
     window.WWebJS.__getMessageModelPatched = true
   })
 
+  // In current WhatsApp Web builds processMediaData() returns a store Model.
+  // The library spreads that model into the outgoing message, which leaks the
+  // model internals (parent, collection, __x_* attributes) and makes WhatsApp
+  // reject the send with "Data passed to getter must include an id property
+  // (it's how we memoize) but got undefined". The model's toJSON() is exactly
+  // the plain object the library used to receive, so hand that back instead.
+  // (The sticker path returns a plain object already, which is why stickers
+  // kept working while photos/documents/audio did not.)
+  await client.pupPage.evaluate(() => {
+    if (!window.WWebJS || window.WWebJS.__processMediaDataPatched) return
+    const originalProcessMediaData = window.WWebJS.processMediaData
+    window.WWebJS.processMediaData = async (mediaInfo, options) => {
+      const result = await originalProcessMediaData(mediaInfo, options)
+      if (result && typeof result.toJSON === 'function') {
+        return result.toJSON()
+      }
+      return result
+    }
+    window.WWebJS.__processMediaDataPatched = true
+  })
+
   // Some chats (notably @lid ones) make the library's getChatModel fail deep in
   // WhatsApp Web's IndexedDB layer ("IDBObjectStore.get: No key or key range
   // specified"). Wrap it so one bad chat degrades to a minimal model instead of
